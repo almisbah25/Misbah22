@@ -358,6 +358,36 @@
             font-weight: 700;
         }
 
+        .db-status {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .db-status i {
+            margin-right: 5px;
+        }
+
+        .db-status.connected {
+            background-color: rgba(28, 200, 138, 0.7);
+        }
+
+        .db-status.connecting {
+            background-color: rgba(246, 194, 62, 0.7);
+        }
+
+        .db-status.error {
+            background-color: rgba(231, 74, 59, 0.7);
+        }
+
         @media (max-width: 768px) {
             .sidebar {
                 width: 80px;
@@ -374,6 +404,12 @@
     </style>
 </head>
 <body>
+    <!-- Database Status Indicator -->
+    <div class="db-status connecting" id="dbStatus">
+        <i class="bi bi-database-fill"></i>
+        <span id="dbStatusText">Connecting to database...</span>
+    </div>
+
     <!-- Login Page -->
     <div class="login-container" id="loginPage">
         <div class="login-card">
@@ -397,6 +433,10 @@
                     </div>
                     <button type="submit" class="btn btn-primary w-100">Login</button>
                 </form>
+                <div class="text-center mt-3">
+                    <p class="text-muted">Admin: SUHAIL / syedahad837</p>
+                    <p class="text-muted">Student: Use credentials provided by admin</p>
+                </div>
             </div>
         </div>
     </div>
@@ -994,7 +1034,17 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        // Data Storage
+        // Database Management
+        const DB_NAME = 'MisbahDatabase';
+        const DB_VERSION = 1;
+        const DB_STORES = {
+            students: 'students',
+            programs: 'programs',
+            results: 'results',
+            settings: 'settings'
+        };
+
+        let db = null;
         let currentUser = null;
         let isWebsiteBlocked = false;
         let students = [];
@@ -1017,40 +1067,383 @@
         const websiteStatusSwitch = document.getElementById('websiteStatusSwitch');
         const blockWebsiteBtn = document.getElementById('blockWebsiteBtn');
         const unblockWebsiteBtn = document.getElementById('unblockWebsiteBtn');
+        const dbStatus = document.getElementById('dbStatus');
+        const dbStatusText = document.getElementById('dbStatusText');
 
         // Initialize
         document.addEventListener('DOMContentLoaded', function() {
-            initializeData();
-            setupEventListeners();
+            initDatabase();
         });
 
-        // Initialize with sample data
-        function initializeData() {
+        // Initialize Database
+        function initDatabase() {
+            updateDBStatus('connecting', 'Connecting to database...');
+            
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            
+            request.onerror = function(event) {
+                console.error('Database error:', event.target.error);
+                updateDBStatus('error', 'Database connection failed');
+                showToast('Failed to connect to database. Some features may not work properly.', 'error');
+            };
+            
+            request.onsuccess = function(event) {
+                db = event.target.result;
+                updateDBStatus('connected', 'Database connected');
+                console.log('Database initialized successfully');
+                
+                // Load initial data
+                loadInitialData();
+                setupEventListeners();
+            };
+            
+            request.onupgradeneeded = function(event) {
+                const db = event.target.result;
+                
+                // Create students object store
+                if (!db.objectStoreNames.contains(DB_STORES.students)) {
+                    const studentStore = db.createObjectStore(DB_STORES.students, { keyPath: 'id', autoIncrement: true });
+                    studentStore.createIndex('username', 'username', { unique: true });
+                }
+                
+                // Create programs object store
+                if (!db.objectStoreNames.contains(DB_STORES.programs)) {
+                    const programStore = db.createObjectStore(DB_STORES.programs, { keyPath: 'id', autoIncrement: true });
+                    programStore.createIndex('code', 'code', { unique: true });
+                }
+                
+                // Create results object store
+                if (!db.objectStoreNames.contains(DB_STORES.results)) {
+                    const resultStore = db.createObjectStore(DB_STORES.results, { keyPath: 'id', autoIncrement: true });
+                    resultStore.createIndex('studentId', 'studentId', { unique: false });
+                    resultStore.createIndex('programId', 'programId', { unique: false });
+                }
+                
+                // Create settings object store
+                if (!db.objectStoreNames.contains(DB_STORES.settings)) {
+                    db.createObjectStore(DB_STORES.settings, { keyPath: 'key' });
+                }
+                
+                console.log('Database schema created');
+            };
+        }
+
+        // Update Database Status
+        function updateDBStatus(status, message) {
+            dbStatus.className = `db-status ${status}`;
+            dbStatusText.textContent = message;
+        }
+
+        // Load Initial Data
+        function loadInitialData() {
+            // Check if data exists
+            getSetting('initialized').then(initialized => {
+                if (!initialized) {
+                    // Initialize with sample data
+                    initializeSampleData();
+                } else {
+                    // Load existing data
+                    loadAllData();
+                }
+            });
+        }
+
+        // Initialize Sample Data
+        function initializeSampleData() {
             // Sample programs
-            programs = [
-                { id: 1, name: 'Mathematics', code: 'MATH101', description: 'Basic Mathematics Course', parentProgram: null },
-                { id: 2, name: 'Science', code: 'SCI101', description: 'Basic Science Course', parentProgram: null },
-                { id: 3, name: 'Algebra', code: 'MATH201', description: 'Advanced Algebra', parentProgram: 1 },
-                { id: 4, name: 'Geometry', code: 'MATH202', description: 'Geometry Basics', parentProgram: 1 },
-                { id: 5, name: 'Physics', code: 'SCI201', description: 'Physics Fundamentals', parentProgram: 2 },
-                { id: 6, name: 'Chemistry', code: 'SCI202', description: 'Chemistry Basics', parentProgram: 2 }
+            const samplePrograms = [
+                { name: 'Mathematics', code: 'MATH101', description: 'Basic Mathematics Course', parentProgram: null },
+                { name: 'Science', code: 'SCI101', description: 'Basic Science Course', parentProgram: null },
+                { name: 'Algebra', code: 'MATH201', description: 'Advanced Algebra', parentProgram: 1 },
+                { name: 'Geometry', code: 'MATH202', description: 'Geometry Basics', parentProgram: 1 },
+                { name: 'Physics', code: 'SCI201', description: 'Physics Fundamentals', parentProgram: 2 },
+                { name: 'Chemistry', code: 'SCI202', description: 'Chemistry Basics', parentProgram: 2 }
             ];
+            
+            // Add programs to database
+            const programPromises = samplePrograms.map(program => addProgramToDB(program));
+            
+            Promise.all(programPromises).then(() => {
+                // Sample students
+                const sampleStudents = [
+                    { name: 'Ahmed Ali', username: 'ahmed', password: '123456', photo: 'https://picsum.photos/seed/ahmed/150/150.jpg', programs: [1, 3], points: 15 },
+                    { name: 'Fatima Khan', username: 'fatima', password: '123456', photo: 'https://picsum.photos/seed/fatima/150/150.jpg', programs: [2, 5], points: 12 },
+                    { name: 'Omar Hassan', username: 'omar', password: '123456', photo: 'https://picsum.photos/seed/omar/150/150.jpg', programs: [1, 4], points: 18 }
+                ];
+                
+                // Add students to database
+                const studentPromises = sampleStudents.map(student => addStudentToDB(student));
+                
+                Promise.all(studentPromises).then(() => {
+                    // Sample results
+                    const sampleResults = [
+                        { programId: 1, studentId: 1, rank: 1, grade: 'A', points: 8, remarks: 'Excellent performance', published: false },
+                        { programId: 2, studentId: 2, rank: 2, grade: 'A', points: 7, remarks: 'Good performance', published: false },
+                        { programId: 3, studentId: 3, rank: 1, grade: 'B', points: 5, remarks: 'Needs improvement', published: true, publishedDate: new Date().toISOString().split('T')[0] }
+                    ];
+                    
+                    // Add results to database
+                    const resultPromises = sampleResults.map(result => addResultToDB(result));
+                    
+                    Promise.all(resultPromises).then(() => {
+                        // Mark database as initialized
+                        setSetting('initialized', true);
+                        
+                        // Load all data
+                        loadAllData();
+                    });
+                });
+            });
+        }
 
-            // Sample students
-            students = [
-                { id: 1, name: 'Ahmed Ali', username: 'ahmed', password: '123456', photo: 'https://picsum.photos/seed/ahmed/150/150.jpg', programs: [1, 3], points: 15 },
-                { id: 2, name: 'Fatima Khan', username: 'fatima', password: '123456', photo: 'https://picsum.photos/seed/fatima/150/150.jpg', programs: [2, 5], points: 12 },
-                { id: 3, name: 'Omar Hassan', username: 'omar', password: '123456', photo: 'https://picsum.photos/seed/omar/150/150.jpg', programs: [1, 4], points: 18 }
-            ];
+        // Load All Data
+        function loadAllData() {
+            loadStudentsFromDB().then(data => {
+                students = data;
+                loadProgramsFromDB().then(data => {
+                    programs = data;
+                    loadResultsFromDB().then(data => {
+                        results = data;
+                        publishedResults = results.filter(r => r.published);
+                        
+                        // Check website status
+                        getSetting('websiteBlocked').then(blocked => {
+                            isWebsiteBlocked = blocked || false;
+                            
+                            // Show login page
+                            loginPage.style.display = 'flex';
+                        });
+                    });
+                });
+            });
+        }
 
-            // Sample results
-            results = [
-                { id: 1, programId: 1, studentId: 1, rank: 1, grade: 'A', points: 8, remarks: 'Excellent performance', published: false },
-                { id: 2, programId: 2, studentId: 2, rank: 2, grade: 'A', points: 7, remarks: 'Good performance', published: false },
-                { id: 3, programId: 3, studentId: 3, rank: 1, grade: 'B', points: 5, remarks: 'Needs improvement', published: true, publishedDate: '2023-05-15' }
-            ];
+        // Database Operations - Students
+        function addStudentToDB(student) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.students], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.students);
+                const request = store.add(student);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
 
-            publishedResults = results.filter(r => r.published);
+        function loadStudentsFromDB() {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.students], 'readonly');
+                const store = transaction.objectStore(DB_STORES.students);
+                const request = store.getAll();
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function updateStudentInDB(student) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.students], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.students);
+                const request = store.put(student);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function deleteStudentFromDB(id) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.students], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.students);
+                const request = store.delete(id);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        // Database Operations - Programs
+        function addProgramToDB(program) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.programs], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.programs);
+                const request = store.add(program);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function loadProgramsFromDB() {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.programs], 'readonly');
+                const store = transaction.objectStore(DB_STORES.programs);
+                const request = store.getAll();
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function updateProgramInDB(program) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.programs], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.programs);
+                const request = store.put(program);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function deleteProgramFromDB(id) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.programs], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.programs);
+                const request = store.delete(id);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        // Database Operations - Results
+        function addResultToDB(result) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.results], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.results);
+                const request = store.add(result);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function loadResultsFromDB() {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.results], 'readonly');
+                const store = transaction.objectStore(DB_STORES.results);
+                const request = store.getAll();
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function updateResultInDB(result) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.results], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.results);
+                const request = store.put(result);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function deleteResultFromDB(id) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.results], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.results);
+                const request = store.delete(id);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        // Database Operations - Settings
+        function setSetting(key, value) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.settings], 'readwrite');
+                const store = transaction.objectStore(DB_STORES.settings);
+                const request = store.put({ key, value });
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
+        }
+
+        function getSetting(key) {
+            return new Promise((resolve, reject) => {
+                const transaction = db.transaction([DB_STORES.settings], 'readonly');
+                const store = transaction.objectStore(DB_STORES.settings);
+                const request = store.get(key);
+                
+                request.onsuccess = function(event) {
+                    resolve(event.target.result ? event.target.result.value : null);
+                };
+                
+                request.onerror = function(event) {
+                    reject(event.target.error);
+                };
+            });
         }
 
         // Setup Event Listeners
@@ -1319,6 +1712,10 @@
             if (currentUser && currentUser.role === 'admin') {
                 unblockWebsiteBtn.style.display = 'block';
             }
+            
+            // Save to database
+            setSetting('websiteBlocked', true);
+            
             showToast('Website blocked successfully', 'info');
         }
 
@@ -1327,6 +1724,10 @@
             isWebsiteBlocked = false;
             websiteStatusSwitch.checked = true;
             websiteBlocked.style.display = 'none';
+            
+            // Save to database
+            setSetting('websiteBlocked', false);
+            
             showToast('Website unblocked successfully', 'info');
         }
 
@@ -1367,7 +1768,6 @@
             
             // Create new student
             const newStudent = {
-                id: students.length + 1,
                 name,
                 username,
                 password,
@@ -1376,22 +1776,29 @@
                 points: 0
             };
             
-            students.push(newStudent);
-            
-            // Close modal
-            bootstrap.Modal.getInstance(document.getElementById('addStudentModal')).hide();
-            
-            // Reset form
-            document.getElementById('addStudentForm').reset();
-            
-            // Show success message
-            showToast('Student added successfully', 'success');
-            
-            // Refresh data
-            if (document.getElementById('studentsPage').style.display !== 'none') {
-                loadStudents();
-            }
-            updateAdminDashboard();
+            // Add to database
+            addStudentToDB(newStudent).then(id => {
+                newStudent.id = id;
+                students.push(newStudent);
+                
+                // Close modal
+                bootstrap.Modal.getInstance(document.getElementById('addStudentModal')).hide();
+                
+                // Reset form
+                document.getElementById('addStudentForm').reset();
+                
+                // Show success message
+                showToast('Student added successfully', 'success');
+                
+                // Refresh data
+                if (document.getElementById('studentsPage').style.display !== 'none') {
+                    loadStudents();
+                }
+                updateAdminDashboard();
+            }).catch(error => {
+                console.error('Error adding student:', error);
+                showToast('Failed to add student', 'error');
+            });
         }
 
         // Show Add Program Modal
@@ -1420,29 +1827,35 @@
             
             // Create new program
             const newProgram = {
-                id: programs.length + 1,
                 name,
                 code,
                 description,
                 parentProgram: parentProgram ? parseInt(parentProgram) : null
             };
             
-            programs.push(newProgram);
-            
-            // Close modal
-            bootstrap.Modal.getInstance(document.getElementById('addProgramModal')).hide();
-            
-            // Reset form
-            document.getElementById('addProgramForm').reset();
-            
-            // Show success message
-            showToast('Program added successfully', 'success');
-            
-            // Refresh data
-            if (document.getElementById('programsPage').style.display !== 'none') {
-                loadPrograms();
-            }
-            updateAdminDashboard();
+            // Add to database
+            addProgramToDB(newProgram).then(id => {
+                newProgram.id = id;
+                programs.push(newProgram);
+                
+                // Close modal
+                bootstrap.Modal.getInstance(document.getElementById('addProgramModal')).hide();
+                
+                // Reset form
+                document.getElementById('addProgramForm').reset();
+                
+                // Show success message
+                showToast('Program added successfully', 'success');
+                
+                // Refresh data
+                if (document.getElementById('programsPage').style.display !== 'none') {
+                    loadPrograms();
+                }
+                updateAdminDashboard();
+            }).catch(error => {
+                console.error('Error adding program:', error);
+                showToast('Failed to add program', 'error');
+            });
         }
 
         // Show Add Result Modal
@@ -1501,7 +1914,6 @@
             
             // Create new result
             const newResult = {
-                id: results.length + 1,
                 programId,
                 studentId,
                 rank,
@@ -1511,28 +1923,36 @@
                 published: false
             };
             
-            results.push(newResult);
-            
-            // Update student points
-            const student = students.find(s => s.id === studentId);
-            if (student) {
-                student.points += points;
-            }
-            
-            // Close modal
-            bootstrap.Modal.getInstance(document.getElementById('addResultModal')).hide();
-            
-            // Reset form
-            document.getElementById('addResultForm').reset();
-            
-            // Show success message
-            showToast('Result added successfully', 'success');
-            
-            // Refresh data
-            if (document.getElementById('resultsPage').style.display !== 'none') {
-                loadResults();
-            }
-            updateAdminDashboard();
+            // Add to database
+            addResultToDB(newResult).then(id => {
+                newResult.id = id;
+                results.push(newResult);
+                
+                // Update student points
+                const student = students.find(s => s.id === studentId);
+                if (student) {
+                    student.points += points;
+                    updateStudentInDB(student);
+                }
+                
+                // Close modal
+                bootstrap.Modal.getInstance(document.getElementById('addResultModal')).hide();
+                
+                // Reset form
+                document.getElementById('addResultForm').reset();
+                
+                // Show success message
+                showToast('Result added successfully', 'success');
+                
+                // Refresh data
+                if (document.getElementById('resultsPage').style.display !== 'none') {
+                    loadResults();
+                }
+                updateAdminDashboard();
+            }).catch(error => {
+                console.error('Error adding result:', error);
+                showToast('Failed to add result', 'error');
+            });
         }
 
         // Load Students
@@ -1693,38 +2113,54 @@
             if (result) {
                 result.published = true;
                 result.publishedDate = new Date().toISOString().split('T')[0];
-                publishedResults.push(result);
                 
-                showToast('Result published successfully', 'success');
-                loadResults();
-                updateAdminDashboard();
+                // Update in database
+                updateResultInDB(result).then(() => {
+                    publishedResults.push(result);
+                    
+                    showToast('Result published successfully', 'success');
+                    loadResults();
+                    updateAdminDashboard();
+                }).catch(error => {
+                    console.error('Error publishing result:', error);
+                    showToast('Failed to publish result', 'error');
+                });
             }
         }
 
         // Delete Result
         function deleteResult(resultId) {
             if (confirm('Are you sure you want to delete this result?')) {
-                const index = results.findIndex(r => r.id === resultId);
-                if (index !== -1) {
-                    const result = results[index];
-                    
+                const result = results.find(r => r.id === resultId);
+                if (result) {
                     // Update student points
                     const student = students.find(s => s.id === result.studentId);
                     if (student) {
                         student.points -= result.points;
+                        updateStudentInDB(student);
                     }
                     
-                    results.splice(index, 1);
-                    
-                    // Also remove from published results if it was published
-                    const publishedIndex = publishedResults.findIndex(r => r.id === resultId);
-                    if (publishedIndex !== -1) {
-                        publishedResults.splice(publishedIndex, 1);
-                    }
-                    
-                    showToast('Result deleted successfully', 'success');
-                    loadResults();
-                    updateAdminDashboard();
+                    // Delete from database
+                    deleteResultFromDB(resultId).then(() => {
+                        // Remove from arrays
+                        const index = results.findIndex(r => r.id === resultId);
+                        if (index !== -1) {
+                            results.splice(index, 1);
+                        }
+                        
+                        // Also remove from published results if it was published
+                        const publishedIndex = publishedResults.findIndex(r => r.id === resultId);
+                        if (publishedIndex !== -1) {
+                            publishedResults.splice(publishedIndex, 1);
+                        }
+                        
+                        showToast('Result deleted successfully', 'success');
+                        loadResults();
+                        updateAdminDashboard();
+                    }).catch(error => {
+                        console.error('Error deleting result:', error);
+                        showToast('Failed to delete result', 'error');
+                    });
                 }
             }
         }
@@ -1780,14 +2216,21 @@
         // Delete Student
         function deleteStudent(studentId) {
             if (confirm('Are you sure you want to delete this student?')) {
-                const index = students.findIndex(s => s.id === studentId);
-                if (index !== -1) {
-                    students.splice(index, 1);
+                // Delete from database
+                deleteStudentFromDB(studentId).then(() => {
+                    // Remove from array
+                    const index = students.findIndex(s => s.id === studentId);
+                    if (index !== -1) {
+                        students.splice(index, 1);
+                    }
                     
                     showToast('Student deleted successfully', 'success');
                     loadStudents();
                     updateAdminDashboard();
-                }
+                }).catch(error => {
+                    console.error('Error deleting student:', error);
+                    showToast('Failed to delete student', 'error');
+                });
             }
         }
 
@@ -1799,14 +2242,21 @@
         // Delete Program
         function deleteProgram(programId) {
             if (confirm('Are you sure you want to delete this program?')) {
-                const index = programs.findIndex(p => p.id === programId);
-                if (index !== -1) {
-                    programs.splice(index, 1);
+                // Delete from database
+                deleteProgramFromDB(programId).then(() => {
+                    // Remove from array
+                    const index = programs.findIndex(p => p.id === programId);
+                    if (index !== -1) {
+                        programs.splice(index, 1);
+                    }
                     
                     showToast('Program deleted successfully', 'success');
                     loadPrograms();
                     updateAdminDashboard();
-                }
+                }).catch(error => {
+                    console.error('Error deleting program:', error);
+                    showToast('Failed to delete program', 'error');
+                });
             }
         }
 
